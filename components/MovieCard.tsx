@@ -6,7 +6,7 @@ import Link from "next/link";
 
 type Props = {
   movie: Movie;
-  onClick: () => void;
+  onClick?: () => void;
   onRemove?: (e: React.MouseEvent) => void;
 };
 
@@ -75,9 +75,11 @@ export default function MovieCard({ movie, onClick, onRemove }: Props) {
     if (e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
       return;
     }
-    // Click chuột trái bình thường -> Chặn nhảy trang toàn phần, mở Modal xem phim ngay tại chỗ để giữ nguyên vị trí cuộn & kết quả tìm kiếm
-    e.preventDefault();
-    onClick();
+    // Chỉ chặn điều hướng mặc định khi caller truyền handler onClick tùy chỉnh
+    if (onClick) {
+      e.preventDefault();
+      onClick();
+    }
   };
 
   // [Design Read] Cinematic tactile card with persistent metadata gradient, high-contrast drop shadows, and high-visibility TV remote focus ring.
@@ -129,10 +131,6 @@ export default function MovieCard({ movie, onClick, onRemove }: Props) {
       "
       style={{ 
         touchAction: "pan-x pan-y",
-        WebkitTransform: "translateZ(0)",
-        WebkitBackfaceVisibility: "hidden",
-        WebkitPerspective: "1000",
-        WebkitMaskImage: "-webkit-radial-gradient(white, black)",
       }}
     >
       {tag && tag.text && (

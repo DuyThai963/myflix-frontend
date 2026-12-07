@@ -7,7 +7,7 @@ import MovieCard from "./MovieCard";
 type Props = {
   title: string;
   movies: Movie[];
-  onSelectMovie: (movie: Movie) => void;
+  onSelectMovie?: (movie: Movie) => void;
   onRemoveMovie?: (movieId: string | number) => void;
 };
 
@@ -28,7 +28,10 @@ export default function MovieRow({
   };
 
   return (
-    <section className="px-6 md:px-12 mt-12 relative group/row">
+    <section
+      className="px-6 md:px-12 mt-12 relative group/row"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 360px" }}
+    >
       <h2 className="text-2xl font-bold mb-4 text-white">{title}</h2>
 
       {/* Nút cuộn trái - Chỉ hiện khi hover vào hàng */}
@@ -66,7 +69,7 @@ export default function MovieRow({
             >
               <MovieCard
                 movie={movie}
-                onClick={() => onSelectMovie(movie)}
+                onClick={onSelectMovie ? () => onSelectMovie(movie) : undefined}
                 onRemove={onRemoveMovie ? () => onRemoveMovie(movie.id) : undefined}
               />
             </div>

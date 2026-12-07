@@ -4,8 +4,6 @@
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import MovieCard from "@/components/MovieCard";
-import MovieModal from "@/components/MovieModal";
-import { Movie } from "@/types/movie";
 import { useServer } from "@/context/ServerContext";
 import { useState, use } from "react";
 import { usePrefetchPagination } from "@/hooks/usePrefetchPagination";
@@ -31,7 +29,6 @@ export default function CategoryPage({ params }: { params: Promise<{ slug: strin
   const { slug } = resolvedParams;
   const { currentServerId } = useServer();
 
-  const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
   const [keyword, setKeyword] = useState("");
 
   const displayName = categoryNames[slug] || "Thể loại phim";
@@ -57,7 +54,7 @@ export default function CategoryPage({ params }: { params: Promise<{ slug: strin
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
           {movies.map((movie, index) => (
             <div key={`${movie.id || movie.slug}-${index}`} className="w-full">
-              <MovieCard movie={movie} onClick={() => setSelectedMovie(movie)} />
+              <MovieCard movie={movie} />
             </div>
           ))}
         </div>
@@ -81,13 +78,6 @@ export default function CategoryPage({ params }: { params: Promise<{ slug: strin
         )}
       </div>
 
-      <MovieModal
-        movie={selectedMovie}
-        onClose={() => {
-          setSelectedMovie(null);
-          window.dispatchEvent(new Event("myflix_history_updated"));
-        }}
-      />
       <Footer />
     </main>
   );

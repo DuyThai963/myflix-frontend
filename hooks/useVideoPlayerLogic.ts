@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Hls from "hls.js";
 import { socket } from "@/services/socket.service";
 import { useWakeLock } from "@/hooks/useWakeLock";
 
@@ -666,40 +665,54 @@ export function useVideoPlayerLogic({
         }
       }
     }
-    else if (Hls.isSupported()) {
-      const hls = new Hls();
-      hls.loadSource(src); hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setDuration(video.duration);
-        video.currentTime = savedTime;
+    else {
+      // ⚡ Lazy-load hls.js (~150KB) chỉ khi thực sự phát M3U8 trên trình duyệt không hỗ trợ native HLS
+      let isCancelled = false;
+      let hlsInstance: any = null;
 
-        // 📡 BÁO CÁO HOÀN TẤT LOAD, XIN GIỜ CHUẨN TỪ HOST (Dành cho Chrome/PC - Server 2 M3U8)
-        if (isWatchPartyRef.current === true || isWatchParty === true) {
-          const roomId = roomIdRef.current;
-          if (roomId) socket.emit("guest_ready_to_sync", { roomId });
-        }
+      import("hls.js")
+        .then(({ default: Hls }) => {
+          if (isCancelled || !Hls.isSupported() || !videoRef.current) return;
+          const hls = new Hls();
+          hlsInstance = hls;
+          hls.loadSource(src);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (isCancelled) return;
+            setDuration(video.duration);
+            video.currentTime = savedTime;
 
-        video.play().catch(() => { });
-      });
+            // 📡 BÁO CÁO HOÀN TẤT LOAD, XIN GIỜ CHUẨN TỪ HOST (Dành cho Chrome/PC - Server 2 M3U8)
+            if (isWatchPartyRef.current === true || isWatchParty === true) {
+              const roomId = roomIdRef.current;
+              if (roomId) socket.emit("guest_ready_to_sync", { roomId });
+            }
 
-      // 🛡️ LÁ CHẮN BẢO HIỂM CUỐI: Khi mảnh buffer phân đoạn phim đầu tiên nạp vào thành công, ép dí kim video về 0s một lần nữa để tránh dính cache cũ
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
-        if (savedTime === 0 && video.currentTime > 5) {
-          video.currentTime = 0;
-        }
-      }, { once: true });
+            video.play().catch(() => { });
+          });
+
+          // 🛡️ LÁ CHẮN BẢO HIỂM CUỐI: Khi mảnh buffer phân đoạn phim đầu tiên nạp vào thành công, ép dí kim video về 0s một lần nữa để tránh dính cache cũ
+          hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            if (!isCancelled && savedTime === 0 && video.currentTime > 5) {
+              video.currentTime = 0;
+            }
+          }, { once: true });
+        })
+        .catch(() => {});
 
       return () => {
+        isCancelled = true;
         // 🛡️ DỌN DẸP PLAYER TRIỆT ĐỂ KHI UNMOUNT
-        if (hls) {
-          hls.destroy();
+        if (hlsInstance) {
+          hlsInstance.destroy();
+          hlsInstance = null;
         }
         if (video) {
           video.pause();
           video.removeAttribute('src');
           video.load();
         }
-      }
+      };
     }
   }, [src, movieId, movieData]);
 

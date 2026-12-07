@@ -1,123 +1,264 @@
 "use client";
 
 import { useEffect } from "react";
+import { SILENT_WAKE_LOCK_MP4 } from "./wakeLockMedia";
 
 /**
- * Singleton Wake Lock Manager
- * Giữ màn hình luôn sáng trên iOS (iPhone, iPad), Android và PC khi xem phim.
- * 
+ * Singleton Wake Lock Manager (Dual-Layer chuẩn iOS / iPadOS / Android / PWA)
+ *
  * Cơ chế hoạt động:
- * 1. Native Screen Wake Lock API (navigator.wakeLock): Dành cho Chrome, Edge, Safari (khi không bật Tiết kiệm pin).
- * 2. Web Audio Inaudible Session (AudioContext): Dành riêng cho iOS Safari khi bật Tiết kiệm pin (Low Power Mode).
- *    CoreAudio của iOS phát hiện một AudioContext đang phát luồng âm thanh ở tần số 20Hz (gain 0.00001 - hoàn toàn im lặng),
- *    xác nhận tab đang trong phiên Media Playback hoạt động thực tế, từ đó hệ điều hành KHÔNG kích hoạt bộ hẹn giờ tắt màn hình (Auto-Lock).
- * 3. Bắt sự kiện Blur khi chạm vào Embed Iframe: Khi người dùng bấm Play/Pause/Fullscreen bên trong iframe,
- *    cửa sổ chính nhận sự kiện `blur`, tự động kích hoạt duy trì phiên giữ màn hình.
- * 4. Quản lý Singleton an toàn: Đếm tham chiếu (Reference counting), chia sẻ 1 phiên duy nhất, tự dọn sạch khi đóng phim.
+ * 1. Lớp 1 — Native Screen Wake Lock API (`navigator.wakeLock`):
+ *    - Hỗ trợ chuẩn trên Chrome, Edge, Samsung Internet, Safari iOS/iPadOS 16.4+.
+ *    - Tự động xin lại (auto-reacquire) khi trình duyệt nhả lock lúc user chạm vào iframe Embed hoặc bật/tắt Fullscreen.
+ *    - Nhịp tim Heartbeat (mỗi 8s) kiểm tra & giành lại lock nếu hệ điều hành âm thầm giải phóng.
+ * 2. Lớp 2 — Real H.264 Silent MP4 `<video>` (chuẩn NoSleep.js — bật song song trên iOS/iPadOS hoặc khi Wake Lock API bị từ chối):
+ *    - Giải mã video H.264 thật ở tầng AVFoundation giúp iOS/iPadOS nhận diện phiên Video Playback đang hoạt động
+ *      ngay cả khi xem iframe Embed inline hoặc mở qua PWA Add to Home Screen (nơi WebKit Bug #254545 làm hỏng `navigator.wakeLock`).
+ *    - Thẻ `<video>` đặt `muted`, `volume = 0`, `playsInline`, `disablePictureInPicture` nên KHÔNG xung đột âm thanh với Embed,
+ *      và đặt trong viewport (`1x1px`, `opacity: 0.001`, `pointer-events: none`) để iOS không throttle offscreen video.
+ *    - Tuyệt đối KHÔNG dùng `AudioContext` (vốn không ngăn Auto-Lock trên iOS) hay `canvas.captureStream` (vốn bị WebKit bỏ qua).
  */
 
 let activeSubscribers = 0;
 let wakeLockSentinel: any = null;
-let audioCtx: AudioContext | null = null;
-let oscillator: OscillatorNode | null = null;
-let gainNode: GainNode | null = null;
+let isRequestingLock = false;
+let isDeactivating = false;
+let consecutiveLockFailures = 0;
 
-const ensureOscillator = (ctx: AudioContext) => {
-  if (oscillator) return;
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let reacquireTimer: ReturnType<typeof setTimeout> | null = null;
+let blurTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Real H.264 silent looping video element for iOS/iPadOS & fallback
+let silentVideo: HTMLVideoElement | null = null;
+let silentVideoTimeUpdateHandler: (() => void) | null = null;
+
+const isIOSOrIPadOS = (): boolean => {
+  if (typeof window === "undefined") return false;
+  const nav = window.navigator as any;
+  return (
+    /iPad|iPhone|iPod/.test(nav.userAgent || "") ||
+    (nav.platform === "MacIntel" && nav.maxTouchPoints > 1)
+  );
+};
+
+const clearTimers = () => {
+  if (reacquireTimer) {
+    clearTimeout(reacquireTimer);
+    reacquireTimer = null;
+  }
+  if (blurTimer) {
+    clearTimeout(blurTimer);
+    blurTimer = null;
+  }
+};
+
+const stopHeartbeat = () => {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+};
+
+const startSilentVideo = () => {
+  if (typeof document === "undefined" || activeSubscribers <= 0) return;
+  if (document.visibilityState !== "visible") return;
+
   try {
-    oscillator = ctx.createOscillator();
-    gainNode = ctx.createGain();
+    if (!silentVideo) {
+      const video = document.createElement("video");
+      video.setAttribute("title", "No Sleep");
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
+      video.setAttribute("muted", "");
+      video.setAttribute("loop", "");
+      video.setAttribute("aria-hidden", "true");
+      video.playsInline = true;
+      video.muted = true;
+      video.defaultMuted = true;
+      video.volume = 0;
+      video.loop = true;
+      video.autoplay = true;
+      video.preload = "auto";
+      (video as any).disablePictureInPicture = true;
+      (video as any).disableRemotePlayback = true;
+      video.tabIndex = -1;
 
-    // Tần số 20Hz (hạ âm dưới ngưỡng nghe của con người) với mức gain cực nhỏ 0.00001 (hoàn toàn im lặng)
-    oscillator.frequency.setValueAtTime(20, ctx.currentTime);
-    gainNode.gain.setValueAtTime(0.00001, ctx.currentTime);
+      // Đặt trong viewport (1x1px, gần như trong suốt) để iOS Safari không tự pause video ngoài màn hình
+      video.style.position = "fixed";
+      video.style.bottom = "0";
+      video.style.right = "0";
+      video.style.width = "1px";
+      video.style.height = "1px";
+      video.style.opacity = "0.001";
+      video.style.pointerEvents = "none";
+      video.style.zIndex = "-1";
 
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-    oscillator.start();
-  } catch (e) {
+      const source = document.createElement("source");
+      source.src = SILENT_WAKE_LOCK_MP4;
+      source.type = "video/mp4";
+      video.appendChild(source);
+
+      // Giữ vòng lặp mượt trước khi chạm cuối file (chuẩn NoSleep.js cho iOS Safari)
+      const handleTimeUpdate = () => {
+        if (video.currentTime > 0.5) {
+          video.currentTime = Math.random() * 0.2;
+        }
+      };
+      video.addEventListener("timeupdate", handleTimeUpdate);
+      silentVideoTimeUpdateHandler = handleTimeUpdate;
+
+      document.body.appendChild(video);
+      silentVideo = video;
+    }
+
+    if (silentVideo.paused) {
+      const playPromise = silentVideo.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          // Nếu bị chặn autoplay (vd: Low Power Mode), sẽ tự kích hoạt lại ở lần chạm màn hình tiếp theo
+        });
+      }
+    }
+  } catch {
     // Silent catch
   }
 };
 
-const startAudioSession = () => {
-  if (typeof window === "undefined") return;
+const stopSilentVideo = () => {
   try {
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextClass) return;
-
-    if (!audioCtx || audioCtx.state === "closed") {
-      audioCtx = new AudioContextClass();
+    if (silentVideo) {
+      if (silentVideoTimeUpdateHandler) {
+        silentVideo.removeEventListener("timeupdate", silentVideoTimeUpdateHandler);
+        silentVideoTimeUpdateHandler = null;
+      }
+      silentVideo.pause();
+      silentVideo.removeAttribute("src");
+      silentVideo.innerHTML = "";
+      silentVideo.load();
+      if (silentVideo.parentNode) {
+        silentVideo.parentNode.removeChild(silentVideo);
+      }
+      silentVideo = null;
     }
-
-    ensureOscillator(audioCtx);
-
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume().then(() => {
-        if (audioCtx) ensureOscillator(audioCtx);
-      }).catch(() => {});
-    }
-  } catch (e) {
-    // Không chặn luồng nếu môi trường không cho phép AudioContext
-  }
-};
-
-const stopAudioSession = () => {
-  try {
-    if (oscillator) {
-      oscillator.stop();
-      oscillator.disconnect();
-      oscillator = null;
-    }
-    if (gainNode) {
-      gainNode.disconnect();
-      gainNode = null;
-    }
-    if (audioCtx && audioCtx.state !== "closed") {
-      audioCtx.suspend().catch(() => {});
-    }
-  } catch (e) {
+  } catch {
     // Silent catch
   }
 };
 
 const requestNativeWakeLock = async () => {
-  if (typeof window === "undefined" || !("wakeLock" in navigator)) return;
+  if (typeof window === "undefined" || activeSubscribers <= 0) return;
   if (document.visibilityState !== "visible") return;
 
+  if (!("wakeLock" in navigator)) {
+    startSilentVideo();
+    return;
+  }
+
+  if (wakeLockSentinel && !wakeLockSentinel.released) {
+    return;
+  }
+
+  if (isRequestingLock) return;
+  isRequestingLock = true;
+
   try {
-    if (wakeLockSentinel && !wakeLockSentinel.released) return;
     const lock = await (navigator as any).wakeLock.request("screen");
+
+    // Nếu người dùng đã đóng modal hoặc ẩn tab trong lúc chờ promise
+    if (activeSubscribers <= 0 || document.visibilityState !== "visible") {
+      lock.release().catch(() => {});
+      return;
+    }
+
     wakeLockSentinel = lock;
+    consecutiveLockFailures = 0;
+
     lock.addEventListener("release", () => {
-      if (wakeLockSentinel === lock) wakeLockSentinel = null;
+      if (wakeLockSentinel === lock) {
+        wakeLockSentinel = null;
+      }
+
+      // Tự động xin lại quyền nếu hệ thống/Safari tự nhả lock khi chạm vào iframe Embed
+      if (!isDeactivating && activeSubscribers > 0 && document.visibilityState === "visible") {
+        if (reacquireTimer) clearTimeout(reacquireTimer);
+        const delayMs = consecutiveLockFailures > 0 ? 2000 : 600;
+        reacquireTimer = setTimeout(() => {
+          reacquireTimer = null;
+          if (activeSubscribers > 0 && document.visibilityState === "visible") {
+            requestNativeWakeLock();
+          }
+        }, delayMs);
+      }
     });
-  } catch (e) {
-    // Bị chặn khi iOS bật Chế độ tiết kiệm pin -> Đã có Web Audio Session làm nhiệm vụ giữ màn hình
+  } catch {
+    consecutiveLockFailures++;
+    // Khi Native Wake Lock bị từ chối (Low Power Mode / PWA bug / trình duyệt cũ) -> đảm bảo lớp MP4 đang chạy
+    startSilentVideo();
+  } finally {
+    isRequestingLock = false;
   }
 };
 
 const releaseNativeWakeLock = () => {
   if (wakeLockSentinel) {
-    wakeLockSentinel.release().catch(() => {});
+    const sentinel = wakeLockSentinel;
     wakeLockSentinel = null;
+    sentinel.release().catch(() => {});
   }
 };
 
+const startHeartbeat = () => {
+  if (heartbeatTimer) return;
+  heartbeatTimer = setInterval(() => {
+    if (activeSubscribers <= 0 || document.visibilityState !== "visible") return;
+
+    if (!wakeLockSentinel || wakeLockSentinel.released) {
+      requestNativeWakeLock();
+    }
+
+    if (silentVideo && silentVideo.paused) {
+      silentVideo.play().catch(() => {});
+    }
+  }, 8000);
+};
+
 const activate = () => {
+  if (typeof window === "undefined" || activeSubscribers <= 0) return;
+  if (document.visibilityState !== "visible") return;
+
+  isDeactivating = false;
   requestNativeWakeLock();
-  startAudioSession();
+
+  // Trên mọi thiết bị iPhone / iPad, bật song song Silent H.264 MP4 để đảm bảo giữ sáng tuyệt đối
+  // kể cả khi xem Embed inline hoặc chạy dưới dạng PWA Home Screen
+  if (isIOSOrIPadOS()) {
+    startSilentVideo();
+  }
+
+  startHeartbeat();
 };
 
 const deactivate = () => {
+  isDeactivating = true;
+  clearTimers();
+  stopHeartbeat();
   releaseNativeWakeLock();
-  stopAudioSession();
+  stopSilentVideo();
+  consecutiveLockFailures = 0;
 };
 
 if (typeof window !== "undefined") {
   const onUserInteraction = () => {
-    if (activeSubscribers > 0) {
-      activate();
+    if (activeSubscribers > 0 && document.visibilityState === "visible") {
+      if (!wakeLockSentinel || wakeLockSentinel.released) {
+        requestNativeWakeLock();
+      }
+      if (silentVideo && silentVideo.paused) {
+        silentVideo.play().catch(() => {});
+      } else if (isIOSOrIPadOS() && !silentVideo) {
+        startSilentVideo();
+      }
     }
   };
 
@@ -129,18 +270,50 @@ if (typeof window !== "undefined") {
     }
   };
 
-  window.addEventListener("touchstart", onUserInteraction, { passive: true });
-  window.addEventListener("touchend", onUserInteraction, { passive: true });
-  window.addEventListener("click", onUserInteraction, { passive: true });
-  window.addEventListener("focus", onUserInteraction);
-  window.addEventListener("blur", () => {
-    // Khi user chạm vào Iframe Embed để tương tác (Play/Pause/Fullscreen)
-    // Cửa sổ cha bị blur, lập tức kích hoạt duy trì trạng thái sáng màn hình
-    if (activeSubscribers > 0) {
-      activate();
+  const onWindowBlur = () => {
+    // Khi user chạm vào iframe Embed để Play / Tua / Fullscreen, trang cha nhận sự kiện blur.
+    // Chờ 600ms để focus ổn định rồi kiểm tra & giành lại Wake Lock nếu bị Safari/Chrome nhả mất.
+    if (activeSubscribers > 0 && document.visibilityState === "visible") {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        blurTimer = null;
+        if (activeSubscribers > 0 && document.visibilityState === "visible") {
+          if (!wakeLockSentinel || wakeLockSentinel.released) {
+            requestNativeWakeLock();
+          }
+          if (silentVideo && silentVideo.paused) {
+            silentVideo.play().catch(() => {});
+          }
+        }
+      }, 600);
     }
-  });
+  };
+
+  const onFullscreenChange = () => {
+    if (activeSubscribers > 0 && document.visibilityState === "visible") {
+      setTimeout(() => {
+        if (activeSubscribers > 0 && document.visibilityState === "visible") {
+          if (!wakeLockSentinel || wakeLockSentinel.released) {
+            requestNativeWakeLock();
+          }
+          if (silentVideo && silentVideo.paused) {
+            silentVideo.play().catch(() => {});
+          }
+        }
+      }, 400);
+    }
+  };
+
+  window.addEventListener("pointerdown", onUserInteraction, { capture: true, passive: true });
+  window.addEventListener("touchstart", onUserInteraction, { capture: true, passive: true });
+  window.addEventListener("click", onUserInteraction, { capture: true, passive: true });
+  window.addEventListener("keydown", onUserInteraction, { capture: true, passive: true });
+  window.addEventListener("focus", onUserInteraction);
+  window.addEventListener("pageshow", onUserInteraction);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("visibilitychange", onVisibilityChange);
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 }
 
 export function useWakeLock(enabled: boolean = true) {
@@ -150,6 +323,13 @@ export function useWakeLock(enabled: boolean = true) {
     activeSubscribers++;
     if (activeSubscribers === 1) {
       activate();
+    } else if (document.visibilityState === "visible") {
+      if (!wakeLockSentinel || wakeLockSentinel.released) {
+        requestNativeWakeLock();
+      }
+      if (isIOSOrIPadOS()) {
+        startSilentVideo();
+      }
     }
 
     return () => {

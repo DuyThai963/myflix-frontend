@@ -3,13 +3,11 @@
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import MovieCard from "@/components/MovieCard";
-import MovieModal from "@/components/MovieModal";
 import { Movie } from "@/types/movie";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 
 export default function MyList() {
   const [myList, setMyList] = useState<Movie[]>([]);
-  const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
   const [keyword, setKeyword] = useState("");
   const [isConfirmingClear, setIsConfirmingClear] = useState(false);
 
@@ -116,7 +114,6 @@ export default function MyList() {
               <div key={movie.id} className="w-full">
                 <MovieCard
                   movie={movie}
-                  onClick={() => setSelectedMovie(movie)}
                   onRemove={() => handleRemoveFromList(movie.id)}
                 />
               </div>
@@ -132,16 +129,6 @@ export default function MyList() {
           </div>
         )}
       </div>
-
-      <MovieModal
-        movie={selectedMovie}
-        onClose={() => {
-          setSelectedMovie(null);
-          // Load lại phòng trường hợp bạn ấn Bỏ lưu ngay trong Modal
-          loadMyList();
-          window.dispatchEvent(new Event("myflix_history_updated"));
-        }}
-      />
 
       <Footer />
     </main>

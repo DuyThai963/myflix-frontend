@@ -56,7 +56,10 @@ export default function RootLayout({
         <meta name="theme-color" content="#000000" />
         <meta name="referrer" content="no-referrer" />
       </head>
-      <body className="min-h-full flex flex-col bg-black text-white selection:bg-red-600 selection:text-white">
+      <body
+        className="min-h-full flex flex-col bg-black text-white selection:bg-red-600 selection:text-white"
+        suppressHydrationWarning
+      >
         <AuthProvider>
           <ServerProvider>
             <NetflixAuthGate>

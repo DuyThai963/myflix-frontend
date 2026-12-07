@@ -81,6 +81,21 @@ export function useTVNavigation() {
             e.stopPropagation();
             return;
           }
+        } else {
+          // Trang xem phim riêng hoặc trang con -> Ưu tiên nút Quay lại, hoặc history.back()
+          const backBtn = document.querySelector<HTMLElement>('[data-tv-back="true"]');
+          if (backBtn) {
+            backBtn.click();
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          if (window.location.pathname !== "/") {
+            e.preventDefault();
+            e.stopPropagation();
+            window.history.back();
+            return;
+          }
         }
       }
 
@@ -93,6 +108,14 @@ export function useTVNavigation() {
         e.key === "Ok";
 
       if (isOkKey && activeEl && activeEl !== document.body) {
+        if (activeEl.getAttribute("data-tv-embed") === "true") {
+          const iframe = activeEl.querySelector("iframe");
+          if (iframe) {
+            iframe.focus();
+            e.preventDefault();
+            return;
+          }
+        }
         if (
           activeEl.tagName === "BUTTON" ||
           activeEl.tagName === "A" ||
@@ -205,7 +228,7 @@ export function useTVNavigation() {
         try {
           bestCandidate.scrollIntoView({
             behavior: "smooth",
-            block: "nearest",
+            block: "center",
             inline: "center"
           });
         } catch {

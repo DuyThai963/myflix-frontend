@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import MovieCard from "@/components/MovieCard";
-import MovieModal from "@/components/MovieModal";
 import { Movie } from "@/types/movie";
 import { movieService } from "@/services/movie.service";
 import { useServer } from "@/context/ServerContext";
@@ -17,7 +16,6 @@ function SearchResults() {
   const { currentServerId } = useServer();
 
   const [movies, setMovies] = useState<Movie[]>([]);
-  const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [keyword, setKeyword] = useState(queryParam);
 
@@ -66,10 +64,7 @@ function SearchResults() {
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
             {movies.map((movie) => (
               <div key={movie.id} className="w-full">
-                <MovieCard
-                  movie={movie}
-                  onClick={() => setSelectedMovie(movie)}
-                />
+                <MovieCard movie={movie} />
               </div>
             ))}
           </div>
@@ -80,14 +75,6 @@ function SearchResults() {
           </div>
         )}
       </div>
-
-      <MovieModal
-        movie={selectedMovie}
-        onClose={() => {
-          setSelectedMovie(null);
-          window.dispatchEvent(new Event("myflix_history_updated"));
-        }}
-      />
     </>
   );
 }

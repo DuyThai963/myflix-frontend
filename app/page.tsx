@@ -1,19 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import HeroBanner from "@/components/HeroBanner";
-import MovieModal from "@/components/MovieModal";
 import MovieRow from "@/components/MovieRow";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import LoadingIntro from "@/components/LoadingIntro";
 import { HeroSkeleton, RowSkeleton } from "@/components/Skeletons";
+
+const LoadingIntro = dynamic(() => import("@/components/LoadingIntro"), { ssr: false });
 
 import { useHomeLogic } from "@/hooks/useHomeLogic";
 
 export default function Home() {
   // Triệu hồi toàn bộ State và Action từ hòm logic ra dùng
   const {
-    selectedMovie, setSelectedMovie,
     keyword, setKeyword,
     continueWatching,
     movies,
@@ -41,14 +41,13 @@ export default function Home() {
           </>
         ) : (
           <>
-            {movies.length > 0 && <HeroBanner movie={movies[0]} onSelectMovie={setSelectedMovie} />}
+            {movies.length > 0 && <HeroBanner movie={movies[0]} />}
 
             <div className="-mt-24 relative z-20">
               {continueWatching.length > 0 && (
                 <MovieRow
                   title="Continue Watching"
                   movies={continueWatching}
-                  onSelectMovie={setSelectedMovie}
                   onRemoveMovie={handleRemoveHistory}
                 />
               )}
@@ -58,26 +57,12 @@ export default function Home() {
                   key={index}
                   title={section.title}
                   movies={section.movies}
-                  onSelectMovie={setSelectedMovie}
                 />
               ))}
             </div>
           </>
         )}
 
-        {selectedMovie && (
-          <MovieModal
-            movie={selectedMovie}
-            isWatchParty={false}
-            onClose={() => {
-              setSelectedMovie(null);
-              window.dispatchEvent(new Event("myflix_history_updated"));
-              if (window.location.search.includes("room=")) {
-                window.history.pushState({}, "", window.location.pathname);
-              }
-            }}
-          />
-        )}
         <Footer />
       </main>
     </>

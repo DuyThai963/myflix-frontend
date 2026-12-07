@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getParserById } from "@/services/movieAdapters";
 
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 // ⚡ BỘ ĐỆM RAM IN-MEMORY CACHE (Server-side): Phản hồi dưới 1ms cho chi tiết phim
@@ -41,6 +42,7 @@ export async function GET(req: NextRequest) {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept": "application/json"
       },
+      next: { revalidate: 900 },
       signal: controller.signal
     });
 

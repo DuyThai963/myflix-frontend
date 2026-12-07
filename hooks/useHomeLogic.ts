@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { socket } from "@/services/socket.service";
 import { movieService } from "@/services/movie.service";
 import { useServer } from "@/context/ServerContext";
 import { Movie } from "@/types/movie";
+
+const HOME_SWR_TTL_MS = 30 * 60 * 1000; // 30 phút cache hiển thị tức thì 0ms
 
 export function useHomeLogic() {
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
@@ -20,10 +21,36 @@ export function useHomeLogic() {
   const [isMoviesLoading, setIsMoviesLoading] = useState(true);
   const { currentServerId } = useServer();
 
-  // 🎬 2. LUỒNG FETCH SONG SONG CÁC DANH MỤC PHIM TRANG CHỦ THEO SERVER HIỆN TẠI
+  // 🎬 2. LUỒNG FETCH SONG SONG + STALE-WHILE-REVALIDATE (0ms Instant Paint từ localStorage)
   useEffect(() => {
+    let isMounted = true;
+    const cacheKey = `myflix_home_swr_${currentServerId}`;
+    let hasHydratedFromCache = false;
+
+    // ⚡ BƯỚC A: Hiển thị ngay lập tức 0ms nếu có dữ liệu gần nhất trong localStorage
+    try {
+      const rawCache = localStorage.getItem(cacheKey);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache);
+        if (parsed && parsed.expiry > Date.now() && Array.isArray(parsed.movies) && parsed.movies.length > 0) {
+          setMovies(parsed.movies);
+          setPhimBo(Array.isArray(parsed.phimBo) ? parsed.phimBo : []);
+          setPhimLe(Array.isArray(parsed.phimLe) ? parsed.phimLe : []);
+          setHoatHinh(Array.isArray(parsed.hoatHinh) ? parsed.hoatHinh : []);
+          setTvShows(Array.isArray(parsed.tvShows) ? parsed.tvShows : []);
+          setIsMoviesLoading(false);
+          hasHydratedFromCache = true;
+        }
+      }
+    } catch {
+      // Bỏ qua nếu cache hỏng
+    }
+
+    // 🔄 BƯỚC B: Âm thầm gọi song song 5 API ở nền để cập nhật dữ liệu mới nhất
     const fetchMovies = async () => {
-      setIsMoviesLoading(true);
+      if (!hasHydratedFromCache) {
+        setIsMoviesLoading(true);
+      }
       try {
         const [homeRes, boRes, leRes, hhRes, tvRes] = await Promise.allSettled([
           movieService.getMovies(currentServerId),
@@ -33,18 +60,49 @@ export function useHomeLogic() {
           movieService.getMoviesByCategory("tv-shows", 1, currentServerId)
         ]);
 
-        if (homeRes.status === "fulfilled" && Array.isArray(homeRes.value)) setMovies(homeRes.value);
-        if (boRes.status === "fulfilled" && Array.isArray(boRes.value)) setPhimBo(boRes.value);
-        if (leRes.status === "fulfilled" && Array.isArray(leRes.value)) setPhimLe(leRes.value);
-        if (hhRes.status === "fulfilled" && Array.isArray(hhRes.value)) setHoatHinh(hhRes.value);
-        if (tvRes.status === "fulfilled" && Array.isArray(tvRes.value)) setTvShows(tvRes.value);
+        if (!isMounted) return;
+
+        const nextMovies = homeRes.status === "fulfilled" && Array.isArray(homeRes.value) ? homeRes.value : null;
+        const nextBo = boRes.status === "fulfilled" && Array.isArray(boRes.value) ? boRes.value : null;
+        const nextLe = leRes.status === "fulfilled" && Array.isArray(leRes.value) ? leRes.value : null;
+        const nextHh = hhRes.status === "fulfilled" && Array.isArray(hhRes.value) ? hhRes.value : null;
+        const nextTv = tvRes.status === "fulfilled" && Array.isArray(tvRes.value) ? tvRes.value : null;
+
+        if (nextMovies) setMovies(nextMovies);
+        if (nextBo) setPhimBo(nextBo);
+        if (nextLe) setPhimLe(nextLe);
+        if (nextHh) setHoatHinh(nextHh);
+        if (nextTv) setTvShows(nextTv);
+
+        // Lưu bản rút gọn (tối đa 16 phim/mục) vào localStorage để lần mở sau hiển thị 0ms
+        if (nextMovies && nextMovies.length > 0) {
+          try {
+            localStorage.setItem(
+              cacheKey,
+              JSON.stringify({
+                expiry: Date.now() + HOME_SWR_TTL_MS,
+                movies: nextMovies.slice(0, 16),
+                phimBo: (nextBo || []).slice(0, 16),
+                phimLe: (nextLe || []).slice(0, 16),
+                hoatHinh: (nextHh || []).slice(0, 16),
+                tvShows: (nextTv || []).slice(0, 16),
+              })
+            );
+          } catch {
+            // Bỏ qua nếu vượt quota localStorage
+          }
+        }
       } catch (error) {
         console.error("Lỗi fetch movies trang chủ:", error);
       } finally {
-        setIsMoviesLoading(false);
+        if (isMounted) setIsMoviesLoading(false);
       }
     };
     fetchMovies();
+
+    return () => {
+      isMounted = false;
+    };
   }, [currentServerId]);
 
   // 🍿 3. LUỒNG KIỂM SOÁT INTRO SCREEN (Tối ưu tốc độ mở web)
