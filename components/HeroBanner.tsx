@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Movie } from "@/types/movie";
 import { BsFillPlayFill } from "react-icons/bs";
 import { AiOutlineInfoCircle } from "react-icons/ai";
+import { primeWakeLockFromGesture } from "@/hooks/useWakeLock";
 
 type Props = {
   movie: Movie;
@@ -61,6 +62,7 @@ export default function HeroBanner({ movie, onSelectMovie }: Props) {
           <Link
             href={movieUrl}
             onClick={(e) => {
+              primeWakeLockFromGesture();
               if (onSelectMovie) {
                 e.preventDefault();
                 onSelectMovie(movie);
@@ -75,6 +77,7 @@ export default function HeroBanner({ movie, onSelectMovie }: Props) {
           <Link
             href={movieUrl}
             onClick={(e) => {
+              primeWakeLockFromGesture();
               if (onSelectMovie) {
                 e.preventDefault();
                 onSelectMovie(movie);

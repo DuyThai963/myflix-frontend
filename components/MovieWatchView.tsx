@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Movie } from "@/types/movie";
 import VideoPlayer from "./VideoPlayer";
 import { useMovieModalLogic, formatEpName } from "@/hooks/useMovieModalLogic";
-import { useWakeLock } from "@/hooks/useWakeLock";
+import { useWakeLock, requestWakeLockNow } from "@/hooks/useWakeLock";
 import { socket } from "@/services/socket.service";
 import { FaArrowLeft } from "react-icons/fa";
 
@@ -31,7 +31,7 @@ const safeText = (val: any) => {
 // [Design Read] Family: Hyper-Minimalist Cinema | Variance: 7/10 | Motion: 4/10 | Density: 6/10 | Accent: Crimson Red
 export default function MovieWatchView({ movie, onBack }: Props) {
   const router = useRouter();
-  useWakeLock(true);
+  const isWakeLockActive = useWakeLock(true);
 
   const handleGoBack = () => {
     window.dispatchEvent(new Event("myflix_history_updated"));
@@ -364,40 +364,69 @@ export default function MovieWatchView({ movie, onBack }: Props) {
           </div>
         </div>
 
-        {/* Nút Rạp Chiếu (Mở rộng khung phát cho Laptop, PC, Smart TV & Máy chiếu) */}
-        <button
-          type="button"
-          onClick={() => setIsTheaterMode((prev) => !prev)}
-          className="hidden md:inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-600 text-zinc-200 hover:text-white text-xs lg:text-sm font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-red-600 focus-visible:scale-105 active:scale-95"
-          title={isTheaterMode ? "Thu gọn khung xem" : "Mở rộng chế độ rạp chiếu"}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="w-4 h-4"
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Nút trạng thái & kích hoạt nhanh Giữ Sáng Màn Hình (1 chạm ngay trong User Gesture cho iPhone/iPad) */}
+          <button
+            type="button"
+            onClick={() => {
+              requestWakeLockNow();
+            }}
+            className={`inline-flex items-center gap-1.5 min-h-[42px] px-3 sm:px-3.5 py-2 rounded-lg border text-xs lg:text-sm font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-red-600 active:scale-95 ${
+              isWakeLockActive
+                ? "bg-emerald-950/60 border-emerald-700/60 text-emerald-300"
+                : "bg-amber-950/60 border-amber-700/60 text-amber-300 hover:bg-amber-900/60"
+            }`}
+            title={
+              isWakeLockActive
+                ? "Màn hình đang được giữ sáng liên tục"
+                : "Chạm để kích hoạt giữ sáng màn hình trên điện thoại/iPad"
+            }
           >
-            {isTheaterMode ? (
-              <>
-                <polyline points="4 14 10 14 10 20" />
-                <polyline points="20 10 14 10 14 4" />
-                <line x1="14" y1="10" x2="21" y2="3" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </>
-            ) : (
-              <>
-                <polyline points="15 3 21 3 21 9" />
-                <polyline points="9 21 3 21 3 15" />
-                <line x1="21" y1="3" x2="14" y2="10" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </>
-            )}
-          </svg>
-          <span>{isTheaterMode ? "Thu gọn" : "Rạp chiếu"}</span>
-        </button>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isWakeLockActive ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+              }`}
+            />
+            <span className="hidden xs:inline sm:inline">
+              {isWakeLockActive ? "Đang giữ sáng" : "Bật giữ sáng"}
+            </span>
+          </button>
+
+          {/* Nút Rạp Chiếu (Mở rộng khung phát cho Laptop, PC, Smart TV & Máy chiếu) */}
+          <button
+            type="button"
+            onClick={() => setIsTheaterMode((prev) => !prev)}
+            className="hidden md:inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-600 text-zinc-200 hover:text-white text-xs lg:text-sm font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-red-600 focus-visible:scale-105 active:scale-95"
+            title={isTheaterMode ? "Thu gọn khung xem" : "Mở rộng chế độ rạp chiếu"}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="w-4 h-4"
+            >
+              {isTheaterMode ? (
+                <>
+                  <polyline points="4 14 10 14 10 20" />
+                  <polyline points="20 10 14 10 14 4" />
+                  <line x1="14" y1="10" x2="21" y2="3" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </>
+              ) : (
+                <>
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </>
+              )}
+            </svg>
+            <span>{isTheaterMode ? "Thu gọn" : "Rạp chiếu"}</span>
+          </button>
+        </div>
       </div>
 
       {/* KHỐI SÂN KHẤU TRÌNH PHÁT (STAGE) - Tối ưu tỷ lệ 16:9 chuẩn trên Mobile, iPad, PC, TV & Máy chiếu */}

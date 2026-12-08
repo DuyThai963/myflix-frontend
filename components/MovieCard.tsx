@@ -3,6 +3,7 @@
 import { Movie } from "@/types/movie";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { primeWakeLockFromGesture } from "@/hooks/useWakeLock";
 
 type Props = {
   movie: Movie;
@@ -75,6 +76,8 @@ export default function MovieCard({ movie, onClick, onRemove }: Props) {
     if (e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
       return;
     }
+    // Kích hoạt Screen Wake Lock ngay trong User Gesture trên iOS/iPadOS trước khi chuyển trang xem phim
+    primeWakeLockFromGesture();
     // Chỉ chặn điều hướng mặc định khi caller truyền handler onClick tùy chỉnh
     if (onClick) {
       e.preventDefault();
