@@ -1,21 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 /**
- * Singleton Wake Lock Manager (Chuẩn Native Screen Wake Lock API + User Gesture Priming)
+ * Singleton Wake Lock Manager (Đồng bộ 1 cơ chế Native Screen Wake Lock API sạch cho mọi thiết bị)
  *
- * Vì sao bản cũ vẫn bị tắt màn hình trên iPhone / iPad khi xem Embed:
- * 1. Trên iOS 15–18+, WebKit bỏ qua `<video muted>` (không ngăn Auto-Lock) và cũng bỏ qua `AudioContext` (audio-only).
- * 2. Khi chuyển trang sang `/movie/[slug]` rồi mới gọi `navigator.wakeLock.request("screen")` trong `useEffect`,
- *    User Gesture từ cú chạm mở phim đã hết hạn; sau đó user chạm thẳng vào trong `<iframe>` Embed nên trang cha
- *    không nhận thêm gesture nào -> Safari không cấp hoặc nhả lock ngay lập tức.
- *
- * Giải pháp:
- * - Gọi `primeWakeLockFromGesture()` NGAY trong sự kiện `onClick` của `MovieCard` / `HeroBanner` (còn giữ User Gesture sống).
- *   Do Next.js App Router chuyển trang SPA không reload `window`, `WakeLockSentinel` được giữ nguyên xuyên suốt sang `/movie/[slug]`.
- * - Tự động xin lại (auto-reacquire) khi Safari/Chrome nhả lock (`release` / `blur` / `visibilitychange` / `fullscreenchange`) + Heartbeat 8s.
- * - Export `requestWakeLockNow()` và trạng thái `isWakeLockActive` để UI hiển thị trạng thái thực tế và cho phép kích hoạt lại bằng 1 chạm nếu OS chặn.
+ * - Kích hoạt ngay trong User Gesture lúc chọn phim (`primeWakeLockFromGesture` ở MovieCard / HeroBanner)
+ *   để giữ sống quyền xuyên suốt quá trình chuyển trang SPA sang `/movie/[slug]`.
+ * - Tự động xin lại (auto-reacquire) khi Safari/Chrome nhả lock (`release` / `blur` / `visibilitychange` / `fullscreenchange`)
+ *   kết hợp Heartbeat 8s, và giải phóng triệt để khi rời trang xem phim hoặc ẩn tab để tiết kiệm pin.
+ * - Không dùng AudioContext, không dùng dummy `<video>` ngầm -> 0% hao pin thừa, mượt đồng nhất trên mọi thiết bị.
  */
 
 let activeSubscribers = 0;
@@ -28,18 +22,6 @@ let primedTimeout: ReturnType<typeof setTimeout> | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let reacquireTimer: ReturnType<typeof setTimeout> | null = null;
 let blurTimer: ReturnType<typeof setTimeout> | null = null;
-
-type StatusListener = (active: boolean) => void;
-const statusListeners = new Set<StatusListener>();
-
-const notifyStatus = () => {
-  const active = Boolean(wakeLockSentinel && !wakeLockSentinel.released);
-  statusListeners.forEach((fn) => {
-    try {
-      fn(active);
-    } catch {}
-  });
-};
 
 const clearTimers = () => {
   if (reacquireTimer) {
@@ -67,7 +49,6 @@ const requestNativeWakeLock = async (): Promise<boolean> => {
   if (!("wakeLock" in navigator)) return false;
 
   if (wakeLockSentinel && !wakeLockSentinel.released) {
-    notifyStatus();
     return true;
   }
 
@@ -79,20 +60,16 @@ const requestNativeWakeLock = async (): Promise<boolean> => {
 
     if (!shouldKeepAwake() || document.visibilityState !== "visible") {
       lock.release().catch(() => {});
-      notifyStatus();
       return false;
     }
 
     wakeLockSentinel = lock;
-    notifyStatus();
 
     lock.addEventListener("release", () => {
       if (wakeLockSentinel === lock) {
         wakeLockSentinel = null;
       }
-      notifyStatus();
 
-      // Tự động xin lại quyền nếu Safari/Chrome tự nhả lock khi user chạm vào iframe Embed
       if (!isDeactivating && shouldKeepAwake() && document.visibilityState === "visible") {
         if (reacquireTimer) clearTimeout(reacquireTimer);
         reacquireTimer = setTimeout(() => {
@@ -106,7 +83,6 @@ const requestNativeWakeLock = async (): Promise<boolean> => {
 
     return true;
   } catch {
-    notifyStatus();
     return false;
   } finally {
     isRequestingLock = false;
@@ -119,7 +95,6 @@ const releaseNativeWakeLock = () => {
     wakeLockSentinel = null;
     sentinel.release().catch(() => {});
   }
-  notifyStatus();
 };
 
 const startHeartbeat = () => {
@@ -155,7 +130,7 @@ const deactivate = () => {
 
 /**
  * Gọi đồng bộ ngay trong `onClick` của MovieCard / HeroBanner lúc người dùng bấm chọn phim.
- * Giữ sống User Gesture trên iOS/iPadOS để xin `WakeLockSentinel` trước khi Next.js hoàn tất chuyển route.
+ * Giữ sống User Gesture để xin `WakeLockSentinel` trước khi Next.js hoàn tất chuyển route SPA.
  */
 export function primeWakeLockFromGesture() {
   if (typeof window === "undefined") return;
@@ -163,7 +138,6 @@ export function primeWakeLockFromGesture() {
   isPrimed = true;
 
   if (primedTimeout) clearTimeout(primedTimeout);
-  // Nếu sau 12s trang xem phim không mount (vd: user bấm hủy), tự giải phóng để không hao pin
   primedTimeout = setTimeout(() => {
     isPrimed = false;
     primedTimeout = null;
@@ -174,16 +148,6 @@ export function primeWakeLockFromGesture() {
 
   requestNativeWakeLock();
   startHeartbeat();
-}
-
-/**
- * Cho phép người dùng bấm trực tiếp 1 chạm để xin lại quyền giữ sáng màn hình ngay trong User Gesture.
- */
-export async function requestWakeLockNow(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  isDeactivating = false;
-  startHeartbeat();
-  return requestNativeWakeLock();
 }
 
 if (typeof window !== "undefined") {
@@ -206,8 +170,6 @@ if (typeof window !== "undefined") {
   };
 
   const onWindowBlur = () => {
-    // Khi user chạm vào iframe Embed để Play / Tua / Fullscreen, trang cha nhận blur.
-    // Chờ 600ms để focus ổn định rồi kiểm tra & xin lại lock nếu bị nhả.
     if (shouldKeepAwake() && document.visibilityState === "visible") {
       if (blurTimer) clearTimeout(blurTimer);
       blurTimer = setTimeout(() => {
@@ -245,21 +207,7 @@ if (typeof window !== "undefined") {
   document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 }
 
-export function useWakeLock(enabled: boolean = true): boolean {
-  const [isActive, setIsActive] = useState<boolean>(() =>
-    Boolean(typeof window !== "undefined" && wakeLockSentinel && !wakeLockSentinel.released)
-  );
-
-  useEffect(() => {
-    const listener: StatusListener = (active) => setIsActive(active);
-    statusListeners.add(listener);
-    setIsActive(Boolean(wakeLockSentinel && !wakeLockSentinel.released));
-
-    return () => {
-      statusListeners.delete(listener);
-    };
-  }, []);
-
+export function useWakeLock(enabled: boolean = true) {
   useEffect(() => {
     if (!enabled) return;
 
@@ -285,6 +233,4 @@ export function useWakeLock(enabled: boolean = true): boolean {
       }
     };
   }, [enabled]);
-
-  return isActive;
 }
